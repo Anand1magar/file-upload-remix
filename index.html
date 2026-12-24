@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>File Upload UI</title>
+<meta name="claude:search" content="Dark file upload dropzone with a tactile drag-and-drop interaction. Drag sample file chips into the card: the surface presses in under the cursor with dithered light and shadow, and ripples when a file lands. Rows show simulated upload progress, success, failure with retry, and a file-too-large error.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500&display=swap">
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+:root {
+  color-scheme: dark;
+  --bg: #101010; --zone: #1e1e1e; --panel: #171717; --tile: #282828;
+  --line: rgba(255,255,255,.035);
+  --text: #ededed; --mid: #999; --dim: #6b6b6b;
+  --green: #7be3a0; --red: #fb7185;
+  --ease: cubic-bezier(.22,1,.36,1);
+}
+body {
+  min-height: 100vh; min-height: 100dvh;
+  display: grid; place-items: center;
+  padding: 24px 16px;
+  background: var(--bg); color: var(--text);
+  font: 400 13px/18px Geist, -apple-system, BlinkMacSystemFont, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+:focus-visible { outline: 2px solid #8a8a8a; outline-offset: 2px; }
+svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.stage { width: 100%; display: flex; flex-direction: column; align-items: center; }
+
+.card { width: 100%; max-width: 400px; border-radius: 15px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); }
+
+.zone { position: relative; height: 176px; border-radius: 15px; overflow: hidden; background: var(--zone); user-select: none; -webkit-user-select: none; }
+.zone::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--line); pointer-events: none; }
+.layer { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; padding-top: 43px; transform: var(--push, none); }
+.tile { width: 40px; height: 40px; border-radius: 14px; display: grid; place-items: center; flex: none; }
+.back .tile { background: var(--tile); }
+#surface { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; pointer-events: none; }
+.title { margin-top: 11px; font-size: 13.6px; line-height: 20px; }
+.browse { line-height: 17px; border-bottom: 1px solid #777; transition: border-color .15s; }
+.browse:hover { border-color: #ddd; }
+.hint { margin-top: 1px; font-size: 12px; line-height: 20px; color: var(--dim); }
+
+.fold { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows .38s var(--ease), opacity .25s ease; }
+.fold.open { grid-template-rows: 1fr; opacity: 1; }
+.fold > * { min-height: 0; overflow: hidden; }
+
+.head { display: flex; align-items: center; justify-content: space-between; height: 42px; padding: 0 8px 0 16px; font-size: 12px; color: var(--dim); }
+.clear { height: 28px; padding: 0 10px; border-radius: 10px; font-size: 12.5px; color: var(--mid); box-shadow: inset 0 0 0 1px var(--line); transition: color .15s, background .15s; }
+.clear:hover { color: var(--text); background: #1e1e1e; }
+
+.row-clip { display: grid; align-content: center; }
+.row { display: flex; align-items: center; gap: 12px; padding: 7px 14px; }
+.icon { width: 34px; height: 34px; border-radius: 12px; flex: none; display: grid; place-items: center; background: var(--tile); color: #a3a3a3; transition: background .25s, color .25s; }
+.main { flex: 1; min-width: 0; }
+.line { display: flex; justify-content: space-between; gap: 12px; }
+.name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pct, .sub { font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.sub { margin-top: 2px; }
+.bar { display: block; width: 100%; height: 0; border-radius: 2px; background: var(--tile); opacity: 0; margin-top: 0; transition: height .3s var(--ease), margin .3s var(--ease), opacity .2s; }
+.uploading .bar { height: 4px; margin: 4px 0; opacity: 1; }
+.pct { opacity: 0; }
+.uploading .pct { opacity: 1; }
+.done-label { display: none; font-size: 12.5px; align-items: center; gap: 6px; color: var(--green); white-space: nowrap; animation: pop .3s var(--ease); }
+.done .done-label { display: flex; }
+.done .pct, .error .pct { display: none; }
+.act { width: 26px; height: 26px; border-radius: 9px; display: grid; place-items: center; color: #858585; flex: none; transition: color .15s, background .15s; }
+.act:hover { color: var(--text); background: #242424; }
+.done-label svg { stroke-width: 2.2; }
+.retry { display: none; margin-right: -8px; }
+.retry:hover svg { transform: rotate(60deg); }
+.retry svg { transition: transform .3s var(--ease); }
+.failed .retry { display: grid; }
+.error .icon { background: #342121; color: var(--red); }
+.error .sub { color: var(--red); }
+.foot { height: 7px; }
+@keyframes pop { from { opacity: 0; transform: translateX(4px); } }
+
+.sample { margin-top: 14px; font-size: 12px; line-height: 20px; color: var(--dim); }
+.chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 8px; }
+.chip { display: flex; align-items: center; height: 34px; padding: 0 12px 0 9px; border-radius: 13px; background: var(--panel); color: var(--mid); box-shadow: inset 0 0 0 1px var(--line); font-size: 12.5px; white-space: nowrap; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; transition: background .15s, color .15s, opacity .2s; }
+.chip:hover { background: #212121; color: var(--text); }
+.chip svg { margin-right: 8px; }
+.chip span { margin-left: 8px; font-size: 12px; color: var(--dim); }
+.chip.away { opacity: .4; background: var(--panel); color: var(--mid); }
+.ghost { position: fixed; left: 0; top: 0; z-index: 10; pointer-events: none; background: var(--tile); color: var(--text); will-change: transform; transition: opacity .22s ease; }
+.ghost span { color: #7a7a7a; }
+.dragging, .dragging * { cursor: grabbing !important; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (prefers-reduced-motion: reduce) { * { transition-duration: .01ms !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<main class="stage">
+  <section class="card" aria-label="File upload">
+    <div class="zone" id="zone">
+      <div class="layer back" aria-hidden="true"><div class="tile"></div></div>
+      <canvas id="surface" aria-hidden="true"></canvas>
+      <div class="layer">
+        <div class="tile"><svg width="20" height="20" viewBox="0 0 24 24" stroke-width="1.7"><path d="M7 17.6A4.7 4.7 0 1 1 10.4 9.3M6.9 8.1a5.3 5.3 0 1 1 9.7 4.2M17.3 8.7a4.55 4.55 0 0 1 .2 9M12 21v-8M9.3 15.5l2.7-2.7 2.7 2.7"/></svg></div>
+        <p class="title">Drop files here or <button class="browse" id="browse" type="button">browse</button></p>
+        <p class="hint">Images, PDFs and ZIPs, up to 20 MB each</p>
+      </div>
+    </div>
+    <div class="fold" id="list" inert>
+      <div>
+        <div class="head"><span id="count"></span><button class="clear" id="clear" type="button">Clear all</button></div>
+        <div id="rows"></div>
+        <div class="foot"></div>
+      </div>
+    </div>
+  </section>
+  <p class="sample">Drag a sample file in</p>
+  <div class="chips" id="chips"></div>
+</main>
+<input type="file" id="picker" accept="image/*,.pdf,.zip" multiple hidden>
+<div class="sr" role="status" id="status"></div>
+
+<script>
+const MB = 1024 * 1024, MAX = 20 * MB;
+const $ = id => document.getElementById(id);
+const zone = $('zone'), surface = $('surface'), rowsEl = $('rows'), list = $('list');
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+const ICONS = {
+  image: '<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="8" cy="8" r="1.6"/><path d="M5.2 19.8C8.5 14.5 13 11.2 21 12.4"/>',
+  pdf: '<path d="M4.5 11V6.5a4 4 0 0 1 4-4H13L19.5 9v2M13 2.5V6a3 3 0 0 0 3 3h3.5M4 21.5v-6h1.6a1.8 1.8 0 0 1 0 3.6H4M10.3 15.5v6h1a2.5 2.5 0 0 0 2.5-2.5v-1a2.5 2.5 0 0 0-2.5-2.5zM17 21.5v-6h3.2M17 18.6h2.7"/>',
+  video: '<rect x="2" y="4" width="15" height="16" rx="4.5"/><circle cx="11" cy="9" r="1.6"/><path d="M17 10.5l2.6-2.2c.9-.8 2.4-.1 2.4 1.1v5.2c0 1.2-1.5 1.9-2.4 1.100L17 13.5"/>',
+  file: '<path d="M13 2.500H8.500a4 4 0 0 0-4 4v11a4 4 0 0 0 4 4h7a4 4 0 0 0 4-4V9zM13 2.500V6a3 3 0 0 0 3 3h3.5"/>',
+  x: '<path d="M5 5l14 14M19 5L5 19"/>',
+  retry: '<path d="M20.5 12A8.5 8.5 0 1 1 17.6 5.600L20 7.500M20.3 3v4.700h-4.7"/>',
+  check: '<path d="M4 13l5 5L20 6"/>'
+};
+const svg = (name, size) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+
+/* Surface: a height field pinned at the card's rim, lit from the top left, drawn as an ordered dither. */
+const CELL = 2, SIGMA = 85, RIM = 40, LX = .5, LY = .87;
+const BAYER = (() => {
+  let m = [[0]];
+  while (m.length < 8) {
+    const n = m.length, next = Array.from({ length: n * 2 }, () => []);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const v = m[y][x] * 4;
+      next[y][x] = v; next[y][x + n] = v + 2; next[y + n][x] = v + 3; next[y + n][x + n] = v + 1;
+    }
+    m = next;
+  }
+  return m.flat().map(v => (v + .5) / 64);
+})();
+const ctx = surface.getContext('2d');
+const well = { x: 200, y: 88, tx: 200, ty: 88, press: 0, target: 0 };
+let ripples = [], W = 0, H = 0, img, depth;
+
+function sizeSurface() {
+  W = Math.ceil(zone.clientWidth / CELL); H = Math.ceil(zone.clientHeight / CELL);
+  surface.width = W; surface.height = H;
+  img = ctx.createImageData(W, H);
+  depth = new Float32Array((W + 2) * (H + 2));
+}
+
+function drawSurface(now) {
+  const w = zone.clientWidth, h = zone.clientHeight, S = W + 2;
+  for (let j = 0; j < H + 2; j++) for (let i = 0; i < S; i++) {
+    const x = (i - .5) * CELL, y = (j - .5) * CELL;
+    const e = clamp(Math.min(x, y, w - x, h - y) / RIM, 0, 1);
+    const rim = e * e * (3 - 2 * e);
+    let d = 0;
+    if (well.press > .002) {
+      const dx = x - well.x, dy = y - well.y;
+      d = well.press * Math.exp(-(dx * dx + dy * dy) / (2 * SIGMA * SIGMA));
+    }
+    for (const r of ripples) {
+      const t = (now - r.t) / 1000, off = Math.hypot(x - r.x, y - r.y) - 240 * t;
+      d += .36 * Math.exp(-3.2 * t) * Math.min(1, t * 12) * Math.cos(off / 11) * Math.exp(-off * off / 1500);
+    }
+    depth[j * S + i] = d * rim;
+  }
+  const px = img.data;
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+    const c = (j + 1) * S + i + 1;
+    const gx = (depth[c + 1] - depth[c - 1]) / (2 * CELL), gy = (depth[c + S] - depth[c - S]) / (2 * CELL);
+    const raw = 30 * (LX * gx + LY * gy), s = Math.sign(raw) * Math.max(0, Math.abs(raw) - .05), t = BAYER[(j & 7) * 8 + (i & 7)], p = (j * W + i) * 4;
+    let tone = 0, alpha = 0;
+    if (s > 0) alpha = Math.min(4, Math.floor(Math.pow(s, 1.3) * 4 + t)) * 38;
+    else if (Math.min(.62, Math.pow(-s, .8) * .7) > t) { tone = 255; alpha = 13; }
+    px[p] = px[p + 1] = px[p + 2] = tone; px[p + 3] = alpha;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+function pushContent() {
+  const k = calm ? 0 : well.press;
+  if (k < .002) return zone.style.removeProperty('--push');
+  const rx = (well.y / zone.clientHeight - .5) * -5 * k, ry = (well.x / zone.clientWidth - .5) * 5 * k;
+  zone.style.setProperty('--push', `perspective(600px) rotateX(${rx}deg) rotateY(${ry}deg) scale(${1 - .02 * k})`);
+}
+
+function ripple(x, y) { if (!calm) { ripples.push({ x, y, t: performance.now() }); wake(); } }
+
+/* Files */
+let files = [], drag = null, ghosts = [];
+const KB = 1024;
+const fmt = n => n <= 0 ? '0' : n < MB ? Math.max(1, Math.round(n / KB)) + ' KB' : (n / MB).toFixed(n >= 20 * MB ? 0 : 1) + ' MB';
+
+function addFile({ name, bytes, kind, flaky }) {
+  const el = document.createElement('div');
+  el.className = 'fold';
+  el.innerHTML = `<div class="row-clip"><div class="row"><div class="icon">${svg(kind, 18)}</div>
+    <div class="main"><div class="line"><span class="name"></span><span class="pct"></span></div><canvas class="bar"></canvas><div class="sub"></div></div>
+    <div class="done-label">${svg('check', 12)}Uploaded</div>
+    <button class="act retry" type="button">${svg('retry', 16)}</button><button class="act remove" type="button">${svg('x', 14)}</button></div></div>`;
+  const q = s => el.querySelector(s);
+  const f = { name, bytes, flaky, el, row: q('.row'), pct: q('.pct'), sub: q('.sub'), bar: q('.bar') };
+  q('.name').textContent = name;
+  q('.retry').ariaLabel = `Retry ${name}`;
+  q('.remove').ariaLabel = `Remove ${name}`;
+  q('.retry').onclick = () => { f.flaky = false; start(f); };
+  q('.remove').onclick = () => remove([f]);
+  files.push(f);
+  rowsEl.append(el);
+  if (bytes > MAX) fail(f, `Too large: ${fmt(bytes)} (max 20 MB)`, false);
+  else if (kind === 'video' || kind === 'file') fail(f, 'File type not supported', false);
+  else start(f);
+  el.offsetHeight;
+  el.classList.add('open');
+  syncList();
+}
+
+function setState(f, state) { f.state = state; f.row.className = 'row ' + state; }
+function start(f) {
+  setState(f, 'uploading');
+  f.sent = 0; f.shown = 0; f.next = performance.now() + 450;
+  f.rate = f.bytes / clamp(f.bytes / MB * .3 + 2, 2.4, 5);
+  label(f); wake();
+}
+function label(f) {
+  f.pct.textContent = Math.round(f.sent / f.bytes * 100) + '%';
+  f.sub.textContent = `${fmt(f.sent)} of ${fmt(f.bytes)}`;
+}
+function fail(f, message, canRetry) {
+  setState(f, canRetry ? 'error failed' : 'error');
+  f.sub.textContent = message;
+  $('status').textContent = `${f.name}: ${message}`;
+}
+function finish(f) {
+  setState(f, 'done');
+  f.sub.textContent = fmt(f.bytes);
+  $('status').textContent = `${f.name} uploaded`;
+}
+function remove(gone) {
+  files = files.filter(f => !gone.includes(f));
+  if (files.length) gone.forEach(f => f.el.classList.remove('open'));
+  gone.forEach(f => { f.state = 'gone'; f.el.inert = true; });
+  setTimeout(() => gone.forEach(f => f.el.remove()), 400);
+  syncList();
+}
+function syncList() {
+  if (files.length) $('count').textContent = files.length === 1 ? '1 file' : `${files.length} files`;
+  list.classList.toggle('open', files.length > 0);
+  list.inert = !files.length;
+}
+
+/* Progress lands in uneven chunks; the bar eases after it with a dithered front. */
+function stepFile(f, now, dt) {
+  if (f.sent < f.bytes && now >= f.next) {
+    const gap = 180 + Math.random() * 220;
+    f.sent = Math.min(f.bytes, f.sent + f.rate * gap / 1000 * (.7 + Math.random() * .6));
+    f.next = now + gap;
+    label(f);
+    if (f.flaky && f.sent / f.bytes >= .5) return fail(f, 'Upload failed, try again', true);
+  }
+  f.shown += (f.sent / f.bytes - f.shown) * (1 - Math.exp(-dt * 5));
+  drawBar(f);
+  if (f.sent >= f.bytes && f.shown > .995) finish(f);
+}
+function drawBar(f) {
+  const dpr = Math.max(2, Math.round(devicePixelRatio || 1)), w = f.bar.clientWidth;
+  if (!w) return;
+  if (f.bar.width !== w * dpr) { f.bar.width = w * dpr; f.bar.height = 4 * dpr; }
+  const c = f.bar.getContext('2d'), fade = 36, front = f.shown * (w + fade), solid = Math.max(0, front - fade);
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.clearRect(0, 0, w, 4);
+  c.fillStyle = '#e6e6e6';
+  const edge = Math.floor(solid / CELL) * CELL;
+  c.fillRect(0, 0, edge, 4);
+  for (let x = edge; x < Math.min(front, w); x += CELL) for (let r = 0; r < 2; r++) {
+    const i = x / CELL;
+    if ((front - x) / fade > BAYER[(r & 7) * 8 + (i & 7)]) c.fillRect(x + .25, r * CELL + .25, 1.5, 1.5);
+  }
+}
+
+/* One loop drives everything, and stops when idle. */
+let raf = 0, last = 0;
+function wake() { if (!raf) { last = performance.now(); raf = requestAnimationFrame(tick); } }
+function tick(now) {
+  const dt = Math.min(.05, Math.max(0, (now - last) / 1000)); last = now;
+  const active = files.filter(f => f.state === 'uploading');
+  active.forEach(f => stepFile(f, now, dt));
+
+  const follow = 1 - Math.exp(-dt * 16);
+  well.x += (well.tx - well.x) * follow; well.y += (well.ty - well.y) * follow;
+  well.press += (well.target - well.press) * (1 - Math.exp(-dt * (well.target ? 11 : 14)));
+  if (!well.target && well.press < .002) well.press = 0;
+  ripples = ripples.filter(r => now - r.t < 1300);
+  const moving = well.press > 0 || well.target > 0 || ripples.length > 0;
+  if (moving) drawSurface(now); else ctx.clearRect(0, 0, W, H);
+  pushContent();
+
+  ghosts = ghosts.filter(g => stepGhost(g, dt));
+  raf = active.length || moving || ghosts.length ? requestAnimationFrame(tick) : 0;
+}
+
+/* Dragging */
+function stepGhost(g, dt) {
+  if (g.state === 'home') {
+    const r = g.chip.getBoundingClientRect(), k = 1 - Math.exp(-dt * 16);
+    g.x += (r.left - g.x) * k; g.y += (r.top - g.y) * k; g.scale += (1 - g.scale) * k;
+    if (Math.hypot(r.left - g.x, r.top - g.y) < .6) { g.chip.classList.remove('away'); g.el.remove(); return false; }
+  } else if (g.state === 'drop') {
+    g.scale += (.92 - g.scale) * (1 - Math.exp(-dt * 14));
+    if ((g.life -= dt) <= 0) { g.el.remove(); return false; }
+  } else g.scale += (1.04 - g.scale) * (1 - Math.exp(-dt * 18));
+  const vx = dt ? (g.x - g.px) / dt : 0; g.px = g.x;
+  const lean = calm || g.state !== 'held' ? 0 : clamp(vx * .012, -9, 9);
+  g.spin += ((lean - g.rot) * 160 - g.spin * 17) * dt; g.rot += g.spin * dt;
+  g.el.style.transform = `translate(${g.x}px,${g.y}px) rotate(${g.rot}deg) scale(${g.scale})`;
+  return true;
+}
+function track(x, y) {
+  const r = zone.getBoundingClientRect();
+  const over = x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+  if (over) {
+    well.tx = x - r.left; well.ty = y - r.top;
+    if (well.press < .02) { well.x = well.tx; well.y = well.ty; }
+  }
+  well.target = over ? 1 : 0;
+  wake();
+  return over;
+}
+function land(x, y) {
+  const r = zone.getBoundingClientRect();
+  well.target = 0;
+  ripple(x - r.left, y - r.top);
+}
+
+const SAMPLES = [
+  { name: 'Moodboard.png', bytes: 3.2 * MB, kind: 'image' },
+  { name: 'Pitch deck.pdf', bytes: 8.6 * MB, kind: 'pdf', flaky: true },
+  { name: 'Raw footage.mov', bytes: 48 * MB, kind: 'video' }
+];
+SAMPLES.forEach(sample => {
+  const chip = document.createElement('button');
+  chip.type = 'button'; chip.className = 'chip';
+  chip.innerHTML = `${svg(sample.kind, 16)}${sample.name}<span>${fmt(sample.bytes)}</span>`;
+  $('chips').append(chip);
+
+  chip.addEventListener('pointerdown', e => {
+    if (e.button || drag) return;
+    chip.setPointerCapture(e.pointerId);
+    drag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, g: null };
+  });
+  chip.addEventListener('pointermove', e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    if (!drag.g) {
+      if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 4) return;
+      const r = chip.getBoundingClientRect(), el = chip.cloneNode(true);
+      el.classList.add('ghost'); el.ariaHidden = 'true'; el.tabIndex = -1;
+      const dx = drag.sx - r.left, dy = drag.sy - r.top;
+      el.style.transformOrigin = `${dx}px ${dy}px`;
+      document.body.append(el);
+      drag.g = { el, chip, dx, dy, x: r.left, y: r.top, px: r.left, rot: 0, spin: 0, scale: 1, state: 'held' };
+      ghosts.push(drag.g);
+      chip.classList.add('away');
+      document.documentElement.classList.add('dragging');
+    }
+    drag.g.x = e.clientX - drag.g.dx; drag.g.y = e.clientY - drag.g.dy;
+    track(e.clientX, e.clientY);
+  });
+  const end = e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const g = drag.g; drag = null;
+    document.documentElement.classList.remove('dragging');
+    if (!g) return;
+    chip.dataset.dragged = '1';
+    setTimeout(() => delete chip.dataset.dragged);
+    if (e.type === 'pointerup' && track(e.clientX, e.clientY)) {
+      g.state = 'drop'; g.life = .24; g.el.style.opacity = 0;
+      chip.classList.remove('away');
+      land(e.clientX, e.clientY);
+      addFile(sample);
+    } else { g.state = 'home'; well.target = 0; }
+    wake();
+  };
+  chip.addEventListener('pointerup', end);
+  chip.addEventListener('pointercancel', end);
+  chip.addEventListener('click', () => {
+    if (chip.dataset.dragged) return;
+    ripple(zone.clientWidth / 2, zone.clientHeight / 2);
+    addFile(sample);
+  });
+});
+
+/* Real files */
+const kindOf = f => /^image\//.test(f.type) ? 'image' : /^video\//.test(f.type) ? 'video' : /\.pdf$/i.test(f.name) ? 'pdf' : /\.zip$/i.test(f.name) ? 'zip' : 'file';
+ICONS.zip = ICONS.file;
+const addReal = fs => [...fs].forEach(f => addFile({ name: f.name, bytes: Math.max(1, f.size), kind: kindOf(f) }));
+addEventListener('dragover', e => { e.preventDefault(); track(e.clientX, e.clientY); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) well.target = 0; });
+addEventListener('drop', e => {
+  e.preventDefault();
+  if (track(e.clientX, e.clientY) && e.dataTransfer.files.length) { land(e.clientX, e.clientY); addReal(e.dataTransfer.files); }
+  well.target = 0;
+});
+$('browse').onclick = () => $('picker').click();
+$('picker').onchange = e => { addReal(e.target.files); e.target.value = ''; };
+$('clear').onclick = () => remove([...files]);
+
+sizeSurface();
+addEventListener('resize', sizeSurface);
+</script>
+</body>
+</html>
